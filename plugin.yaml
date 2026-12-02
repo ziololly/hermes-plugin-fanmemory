@@ -1,0 +1,20 @@
+# Hermes plugin: exact-facts memory for per-subscriber chatting agents.
+#
+# Stores the things that must be EXACT (money + assets), which the LLM must
+# never be trusted to "remember": spending tier, purchases, open/ignored
+# offers, media already sent, and unresolved promises.
+#
+# Fuzzy "who is this person" modelling is deliberately NOT here — that is
+# Honcho's job. This plugin is the hard half.
+name: fanmemory
+version: '0.1.0'
+description: Exact per-subscriber memory — tier, purchases, offers, media-sent dedupe, and promises.
+author: <owner>
+license: MIT
+homepage: https://github.com/<owner>/hermes-fanagent-plugin
+kind: standalone
+provides_tools:
+  - fan_memory
+manifest_version: 2
+api_version: 1
+tags: [memory, crm, monetization]

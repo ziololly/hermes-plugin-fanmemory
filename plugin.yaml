@@ -9,9 +9,9 @@
 name: fanmemory
 version: '0.1.0'
 description: Exact per-subscriber memory — tier, purchases, offers, media-sent dedupe, and promises.
-author: <owner>
+author: ziololly
 license: MIT
-homepage: https://github.com/<owner>/hermes-fanagent-plugin
+homepage: https://github.com/ziololly/hermes-plugin-fanmemory
 kind: standalone
 provides_tools:
   - fan_memory

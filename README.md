@@ -14,7 +14,7 @@ Fuzzy modelling — "what's this person's vibe", rapport, tone — is deliberate
 ## Install
 
 ```bash
-hermes plugins install <owner>/hermes-plugin-fanmemory --ref <40-char-sha>
+hermes plugins install ziololly/hermes-plugin-fanmemory --ref <40-char-sha>
 hermes plugins enable fanmemory
 ```
 

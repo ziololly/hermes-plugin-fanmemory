@@ -7,7 +7,7 @@
 # Fuzzy "who is this person" modelling is deliberately NOT here — that is
 # Honcho's job. This plugin is the hard half.
 name: fanmemory
-version: '0.1.0'
+version: '0.2.0'
 description: Exact per-subscriber memory — tier, purchases, offers, media-sent dedupe, and promises.
 author: ziololly
 license: MIT

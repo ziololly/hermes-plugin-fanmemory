@@ -32,6 +32,12 @@ Or manually: copy this directory to `~/.hermes/plugins/fanmemory/` and enable.
 | `mark_media_sent` | Record a send and report whether it is a **duplicate** |
 | `add_hook` / `resolve_hook` | Track and close promises the agent made |
 | `reset_session` | Wipe this thread's interaction memory (keeps the permanent tables) |
+| `session_events` | Replay every offer + purchase logged in one session (auto-research) |
+
+Every event is stamped with the **session id** it happened in. You normally
+leave `session_id` out — the plugin fills it from the live conversation — but
+you can pass it explicitly. That is what makes a whole session replayable
+later: *what was offered, what was bought, what was declined*.
 
 ### Example
 
@@ -48,8 +54,8 @@ Or manually: copy this directory to `~/.hermes/plugins/fanmemory/` and enable.
 One SQLite file per profile at `~/.hermes/plugin-data/fanmemory/data.db`:
 
 - `subscriber` — nickname, tz, facts (JSON), kinks (JSON), tier, price sensitivity, notes
-- `purchase` — every unlock / tip / custom (the money record)
-- `offer` — offers sent, with status (`pending` / `ignored` / `accepted` / `declined`)
+- `purchase` — every unlock / tip / custom (the money record), linked to its `session_id`
+- `offer` — offers sent, with status (`pending` / `ignored` / `accepted` / `declined`) and `session_id`
 - `hook` — promises made, with an optional due time and a resolved flag
 - `session_state` — media sent **this thread** (wiped by `reset_session`)
 

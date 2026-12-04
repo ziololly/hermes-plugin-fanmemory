@@ -28,7 +28,9 @@ SCHEMA: Dict[str, Any] = {
         "action='add_hook' records a promise you made ('send pic after shower'); "
         "action='resolve_hook' closes it. "
         "action='reset_session' wipes THIS thread's interaction memory (media sent) "
-        "while keeping purchases, offers and promises."
+        "while keeping purchases, offers and promises. "
+        "action='session_events' replays everything offered and bought in one "
+        "session (for auto-research)."
     ),
     "parameters": {
         "type": "object",
@@ -38,6 +40,7 @@ SCHEMA: Dict[str, Any] = {
                 "enum": [
                     "profile", "set", "log_offer", "offer_status", "log_purchase",
                     "mark_media_sent", "add_hook", "resolve_hook", "reset_session",
+                    "session_events",
                 ],
                 "description": "Which operation to perform.",
             },
@@ -60,6 +63,11 @@ SCHEMA: Dict[str, Any] = {
             "promise": {"type": "string"},
             "due_at": {"type": "string", "description": "ISO timestamp or free text."},
             "hook_id": {"type": "integer"},
+            "session_id": {
+                "type": "string",
+                "description": "Chat session id to attach this event to. Usually left "
+                "out — the plugin fills it from the current conversation.",
+            },
         },
         "required": ["action", "sub_id"],
     },
@@ -94,13 +102,25 @@ def fan_memory(args: dict, **kwargs) -> str:
         sub_id = (args.get("sub_id") or "").strip()
         if not action:
             return _err("action is required")
-        if not sub_id:
+        # session_events can span subscribers; every other action needs a sub_id.
+        if not sub_id and action != "session_events":
             return _err("sub_id is required")
 
         store = _store()
+        # Session id: explicit arg wins, else the live conversation id from the
+        # runtime. This is what makes offers/purchases replayable per session.
+        session_id = (args.get("session_id")
+                      or kwargs.get("conversation_id")
+                      or kwargs.get("session_id"))
 
         if action == "profile":
             return _ok(profile=store.profile(sub_id))
+
+        if action == "session_events":
+            sid = args.get("session_id") or session_id
+            if not sid:
+                return _err("session_id is required (or pass it explicitly)")
+            return _ok(events=store.session_events(sid, args.get("sub_id") or None))
 
         if action == "set":
             return _ok(subscriber=store.upsert_subscriber(
@@ -115,7 +135,8 @@ def fan_memory(args: dict, **kwargs) -> str:
             ))
 
         if action == "log_offer":
-            return _ok(offer=store.log_offer(sub_id, args["offer_ref"], args.get("price")))
+            return _ok(offer=store.log_offer(sub_id, args["offer_ref"], args.get("price"),
+                                             session_id=session_id))
 
         if action == "offer_status":
             ok = store.set_offer_status(int(args["offer_id"]), args["status"])
@@ -124,11 +145,10 @@ def fan_memory(args: dict, **kwargs) -> str:
         if action == "log_purchase":
             return _ok(purchase=store.log_purchase(
                 sub_id, args["item_id"], float(args.get("amount") or 0),
-                args.get("kind") or "unlock"))
+                args.get("kind") or "unlock", session_id=session_id))
 
         if action == "mark_media_sent":
-            res = store.mark_media_sent(sub_id, args["media_id"],
-                                        kwargs.get("conversation_id") or kwargs.get("session_id"))
+            res = store.mark_media_sent(sub_id, args["media_id"], session_id)
             res["note"] = ("DUPLICATE — this was already sent in this thread; pick another."
                            if res["duplicate"] else "recorded, safe to send")
             return _ok(**res)

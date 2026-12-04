@@ -36,24 +36,29 @@ CREATE TABLE IF NOT EXISTS session_state (
 );
 
 -- Persistent. Money events. Never wiped by reset_session.
+-- session_id links the event to the chat session it happened in, so a whole
+-- session's events (what was offered, bought, declined) can be pulled back
+-- later for auto-research. NULL for events logged without a session.
 CREATE TABLE IF NOT EXISTS offer (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     sub_id     TEXT NOT NULL,
     offer_ref  TEXT NOT NULL,
     price      REAL,
     status     TEXT NOT NULL DEFAULT 'pending',  -- pending | ignored | accepted | declined
+    session_id TEXT,
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_offer_sub ON offer(sub_id, status);
 
 CREATE TABLE IF NOT EXISTS purchase (
-    id       INTEGER PRIMARY KEY AUTOINCREMENT,
-    sub_id   TEXT NOT NULL,
-    item_id  TEXT NOT NULL,
-    amount   REAL DEFAULT 0,
-    kind     TEXT,                          -- unlock | tip | custom
-    at       TEXT DEFAULT (datetime('now'))
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    sub_id     TEXT NOT NULL,
+    item_id    TEXT NOT NULL,
+    amount     REAL DEFAULT 0,
+    kind       TEXT,                        -- unlock | tip | custom
+    session_id TEXT,
+    at         TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_purchase_sub ON purchase(sub_id);
 
@@ -76,6 +81,22 @@ class FanStore:
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self._conn() as c:
             c.executescript(_SCHEMA)
+            self._migrate(c)
+
+    @staticmethod
+    def _migrate(c: sqlite3.Connection) -> None:
+        """Add columns that older DB files predate. CREATE TABLE IF NOT EXISTS
+        does not alter an existing table, so schema growth needs this. Session
+        indexes are created here (not in the schema) so they work on both fresh
+        and migrated files."""
+        def cols(table: str) -> set:
+            return {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+        if "session_id" not in cols("offer"):
+            c.execute("ALTER TABLE offer ADD COLUMN session_id TEXT")
+        if "session_id" not in cols("purchase"):
+            c.execute("ALTER TABLE purchase ADD COLUMN session_id TEXT")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_offer_session ON offer(session_id)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_purchase_session ON purchase(session_id)")
 
     def _conn(self) -> sqlite3.Connection:
         c = sqlite3.connect(self.path, timeout=10)
@@ -99,15 +120,17 @@ class FanStore:
                 )
         return self.get_subscriber(sub_id)
 
-    def log_offer(self, sub_id: str, offer_ref: str, price: Optional[float]) -> Dict[str, Any]:
+    def log_offer(self, sub_id: str, offer_ref: str, price: Optional[float],
+                  session_id: Optional[str] = None) -> Dict[str, Any]:
         with self._lock, self._conn() as c:
             cur = c.execute(
-                "INSERT INTO offer(sub_id, offer_ref, price, status) VALUES (?,?,?, 'pending')",
-                (sub_id, offer_ref, price),
+                "INSERT INTO offer(sub_id, offer_ref, price, status, session_id) "
+                "VALUES (?,?,?, 'pending', ?)",
+                (sub_id, offer_ref, price, session_id),
             )
             oid = cur.lastrowid
         return {"id": oid, "sub_id": sub_id, "offer_ref": offer_ref,
-                "price": price, "status": "pending"}
+                "price": price, "status": "pending", "session_id": session_id}
 
     def set_offer_status(self, offer_id: int, status: str) -> bool:
         if status not in {"pending", "ignored", "accepted", "declined"}:
@@ -120,14 +143,15 @@ class FanStore:
         return cur.rowcount > 0
 
     def log_purchase(self, sub_id: str, item_id: str, amount: float = 0.0,
-                     kind: str = "unlock") -> Dict[str, Any]:
+                     kind: str = "unlock", session_id: Optional[str] = None) -> Dict[str, Any]:
         with self._lock, self._conn() as c:
             cur = c.execute(
-                "INSERT INTO purchase(sub_id, item_id, amount, kind) VALUES (?,?,?,?)",
-                (sub_id, item_id, amount, kind),
+                "INSERT INTO purchase(sub_id, item_id, amount, kind, session_id) "
+                "VALUES (?,?,?,?,?)",
+                (sub_id, item_id, amount, kind, session_id),
             )
         return {"id": cur.lastrowid, "sub_id": sub_id, "item_id": item_id,
-                "amount": amount, "kind": kind}
+                "amount": amount, "kind": kind, "session_id": session_id}
 
     def mark_media_sent(self, sub_id: str, media_id: str, session_id: Optional[str] = None) -> Dict[str, Any]:
         """Record a media send for this thread. Returns whether it was a DUPLICATE."""
@@ -206,6 +230,21 @@ class FanStore:
             row = c.execute("SELECT COALESCE(SUM(amount),0) AS s FROM purchase WHERE sub_id=?",
                             (sub_id,)).fetchone()
         return float(row["s"] or 0)
+
+    def session_events(self, session_id: str, sub_id: Optional[str] = None) -> Dict[str, Any]:
+        """Every offer and purchase tied to one session — the replay used for
+        auto-research. Optionally narrow to a single subscriber."""
+        def q(sql, *params):
+            with self._conn() as c:
+                return [dict(r) for r in c.execute(sql, params).fetchall()]
+        sub_clause = " AND sub_id=?" if sub_id else ""
+        args = (session_id, sub_id) if sub_id else (session_id,)
+        return {
+            "session_id": session_id,
+            "sub_id": sub_id,
+            "offers": q(f"SELECT * FROM offer WHERE session_id=?{sub_clause} ORDER BY created_at", *args),
+            "purchases": q(f"SELECT * FROM purchase WHERE session_id=?{sub_clause} ORDER BY at", *args),
+        }
 
     def profile(self, sub_id: str) -> Dict[str, Any]:
         """Everything the agent needs before replying — one call."""
